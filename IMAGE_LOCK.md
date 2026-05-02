@@ -3,28 +3,27 @@
 This stack is pinned to exact image digests in `docker-compose.yml` for reproducible installs.
 
 Tested lock snapshot:
-- Date: `2026-02-28`
-- Docker Engine: `28.5.2`
+- Date: `2026-05-02`
+- Docker Engine: `29.4.0`
 - Platform: `aarch64 (OrbStack)`
 
 | Service | Locked Image |
 |---|---|
-| bazarr | `lscr.io/linuxserver/bazarr@sha256:b0bc617664dbca25845ac3b1bb6411b145b6a44a6d173071c9d2f426524fdd9f` |
 | flaresolverr | `ghcr.io/flaresolverr/flaresolverr@sha256:7962759d99d7e125e108e0f5e7f3cdbcd36161776d058d1d9b7153b92ef1af9e` |
-| prowlarr | `lscr.io/linuxserver/prowlarr@sha256:e74a1e093dcc223d671d4b7061e2b4946f1989a4d3059654ff4e623b731c9134` |
-| gluetun | `qmcgaw/gluetun@sha256:d26d95d9158cb1cd793821bf9f0eb62c447f370925b274484a70044015e91284` |
-| qbittorrent | `lscr.io/linuxserver/qbittorrent@sha256:065792d2b11f0facff340210fc1cf13623b029a94ecdf08b02d06d922205f618` |
-| sonarr | `lscr.io/linuxserver/sonarr@sha256:37be832b78548e3f55f69c45b50e3b14d18df1b6def2a4994258217e67efb1a1` |
+| gluetun | `qmcgaw/gluetun@sha256:4f1ecfedd717bca7b2d94b405380a717bcf40ba723d82a69428d816744664542` |
+| qbittorrent | `lscr.io/linuxserver/qbittorrent@sha256:1fc78c81850d658f17701bfa9d8de58ccc12ff27d36a9a176c6299e55aaf4b4e` |
+| radarr | `lscr.io/linuxserver/radarr@sha256:6f1dda18354ea7f28cead8f6d099fc8222498c3ae165f567d504ed04d70980d7` |
+| seerr | `ghcr.io/seerr-team/seerr@sha256:c4cbd5121236ac2f70a843a0b920b68a27976be57917555f1c45b08a1e6b2aad` |
+| sonarr | `lscr.io/linuxserver/sonarr@sha256:6854df9de20b8c82e1982604f39473d64dbb4c4584b1013f18f9ade1ee92af13` |
+| bazarr | `lscr.io/linuxserver/bazarr@sha256:d736df5df0286373a26d34f47aa413cb8aeada74f6338dac372a6d37ba1b3b0d` |
+| prowlarr | `lscr.io/linuxserver/prowlarr@sha256:35f48abb3e976fcf077fae756866c582e4a90f8b24810ae4067b3558f7cdbbdf` |
 | watchtower (optional) | `containrrr/watchtower@sha256:6dd50763bbd632a83cb154d5451700530d1e44200b268a4e9488fefdfcf2b038` |
-| jellyfin (optional) | `lscr.io/linuxserver/jellyfin@sha256:ba3773e77f0bf571e44cb2aad028f240cfac6b1bb261634c5762992995b50b89` |
-| radarr | `lscr.io/linuxserver/radarr@sha256:6d3e68474ea146f995af98d3fb2cb1a14e2e4457ddaf035aa5426889e2f9249c` |
-| seerr | `ghcr.io/seerr-team/seerr@sha256:b35ba0461c4a1033d117ac1e5968fd4cbe777899e4cbfbdeaf3d10a42a0eb7e9` |
 
 ## Updating The Lock
 
 Run:
 ```bash
-bash scripts/refresh-image-lock.sh
+bash scripts/refresh-image-lock.sh --services all
 ```
 
 Then smoke test the stack and commit the updated lock files.
