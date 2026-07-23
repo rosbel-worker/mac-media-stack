@@ -20,6 +20,12 @@ LOCAL_FALLBACK_LOG_DIR="$HOME/Library/Logs/media-stack"
 ALERT_STATE_DIR="$HOME/Library/Application Support/media-stack/alerts"
 ALERT_STATE_FILE="$ALERT_STATE_DIR/incident-state"
 ALERT_THRESHOLD_SECONDS=900
+MOUNT_RETRY_STATE_DIR="$HOME/Library/Application Support/media-stack/mount-recovery"
+MOUNT_RETRY_STATE_FILE="$MOUNT_RETRY_STATE_DIR/last-attempt"
+MOUNT_RETRY_INTERVAL_SECONDS="${MOUNT_RETRY_INTERVAL_SECONDS:-3600}"
+if [[ ! "$MOUNT_RETRY_INTERVAL_SECONDS" =~ ^[0-9]+$ ]] || (( MOUNT_RETRY_INTERVAL_SECONDS < 60 )); then
+    MOUNT_RETRY_INTERVAL_SECONDS=3600
+fi
 
 read -r -a MOUNT_DEPENDENT_SERVICES <<< "$(mount_dependent_services "$PROJECT_DIR")"
 read -r -a MOUNT_INDEPENDENT_SERVICES <<< "$(mount_independent_services "$PROJECT_DIR")"
@@ -56,6 +62,27 @@ refresh_media_state() {
     if media_mount_ready "$PROJECT_DIR"; then
         MEDIA_READY=true
     fi
+}
+
+mount_retry_due() {
+    local now last_attempt=0
+
+    now="$(date +%s)"
+    if [[ -f "$MOUNT_RETRY_STATE_FILE" ]]; then
+        read -r last_attempt < "$MOUNT_RETRY_STATE_FILE" || last_attempt=0
+    fi
+
+    [[ "$last_attempt" =~ ^[0-9]+$ ]] || last_attempt=0
+    (( now - last_attempt >= MOUNT_RETRY_INTERVAL_SECONDS ))
+}
+
+record_mount_attempt() {
+    mkdir -p "$MOUNT_RETRY_STATE_DIR"
+    date +%s > "$MOUNT_RETRY_STATE_FILE"
+}
+
+clear_mount_retry_state() {
+    rm -f "$MOUNT_RETRY_STATE_FILE"
 }
 
 container_exists() {
@@ -450,17 +477,25 @@ log "--- Health check started ---"
 
 if [[ "$MEDIA_READY" != true && "$MEDIA_MOUNT_REASON" == "missing_mount" ]]; then
     if [[ -n "$(resolve_media_share_url "$PROJECT_DIR")" ]]; then
-        log "INFO: Attempting to mount configured media share for $MEDIA_DIR"
-        if mount_media_share "$PROJECT_DIR" 45; then
-            refresh_media_state
-            log "OK: Media mount became ready at $MEDIA_DIR"
+        if mount_retry_due; then
+            record_mount_attempt
+            log "INFO: Attempting to mount configured media share for $MEDIA_DIR"
+            if mount_media_share "$PROJECT_DIR" 45; then
+                refresh_media_state
+                clear_mount_retry_state
+                log "OK: Media mount became ready at $MEDIA_DIR"
+            else
+                refresh_media_state
+                log "WARN: Media share mount attempt did not make $MEDIA_DIR ready; next automatic attempt in ${MOUNT_RETRY_INTERVAL_SECONDS}s"
+            fi
         else
-            refresh_media_state
-            log "WARN: Media share mount attempt did not make $MEDIA_DIR ready"
+            log "INFO: Media share mount retry is cooling down; skipping login prompt"
         fi
     else
         log "INFO: MEDIA_SHARE_URL is not configured; skipping auto-mount attempt for $MEDIA_DIR"
     fi
+elif [[ "$MEDIA_READY" == true ]]; then
+    clear_mount_retry_state
 fi
 
 if ! command -v docker >/dev/null 2>&1; then

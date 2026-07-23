@@ -185,7 +185,7 @@ bash scripts/configure.sh     # auto-configure all services + Radarr/Sonarr/Prow
 
 `scripts/configure.sh` also ensures Arr download category folders exist (`/downloads/complete/radarr` and `/downloads/complete/tv-sonarr`) and applies Prowlarr indexer payloads with valid priorities for current API validation.
 
-If the media mount is missing after a reboot, mount-dependent services (`qbittorrent`, `sonarr`, `radarr`, `bazarr`, and `jellyfin` when enabled) stay paused instead of repeatedly failing against `/Volumes/...`. `gluetun`, `prowlarr`, `seerr`, and `flaresolverr` can still recover independently. Once the mount returns, the auto-healer resumes the paused services automatically.
+If the media mount is missing after a reboot, mount-dependent services (`qbittorrent`, `sonarr`, `radarr`, `bazarr`, and `jellyfin` when enabled) stay paused instead of repeatedly failing against `/Volumes/...`. `gluetun`, `prowlarr`, `seerr`, and `flaresolverr` can still recover independently. Automatic SMB login attempts are throttled to once per hour while the server is unavailable, preventing a backlog of macOS password dialogs. Set `MOUNT_RETRY_INTERVAL_SECONDS` in the launchd environment if you need a different interval. Once the mount returns, the auto-healer resumes the paused services automatically.
 
 Manual recovery after the mount returns:
 
