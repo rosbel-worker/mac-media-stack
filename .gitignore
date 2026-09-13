@@ -7,3 +7,4 @@ logs/
 .DS_Store
 *.swp
 .idea/
+.playwright-cli/
