@@ -160,6 +160,8 @@ services:
     profiles: ["autoupdate"]
     environment:
       - TZ=${TIMEZONE:-America/New_York}
+      # Watchtower defaults to API 1.25, which newer Docker engines reject.
+      - DOCKER_API_VERSION=1.44
       - WATCHTOWER_CLEANUP=true
       - WATCHTOWER_SCHEDULE=0 0 4 * * *
     volumes:
