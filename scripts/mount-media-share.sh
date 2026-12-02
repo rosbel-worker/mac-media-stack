@@ -1,6 +1,6 @@
 #!/bin/bash
 # Mounts MEDIA_SHARE_URL and waits for MEDIA_DIR to become ready.
-# Usage: bash scripts/mount-media-share.sh [--wait SECONDS] [--help]
+# Usage: bash scripts/mount-media-share.sh [--wait SECONDS] [--host-wait SECONDS] [--help]
 
 set -euo pipefail
 
@@ -10,6 +10,7 @@ PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 source "$SCRIPT_DIR/lib/media-path.sh"
 
 WAIT_SECONDS=30
+HOST_WAIT_SECONDS=0
 
 usage() {
     cat <<EOF
@@ -18,8 +19,9 @@ Usage: bash scripts/mount-media-share.sh [OPTIONS]
 Attempt to mount MEDIA_SHARE_URL and wait for MEDIA_DIR to become ready.
 
 Options:
-  --wait SECONDS  Seconds to wait for the mount (default: 30)
-  --help          Show this help message
+  --wait SECONDS       Seconds to wait for the mount (default: 30)
+  --host-wait SECONDS  Seconds to wait for the server to become reachable (default: 0)
+  --help               Show this help message
 EOF
 }
 
@@ -32,6 +34,15 @@ while [[ $# -gt 0 ]]; do
                 exit 1
             fi
             WAIT_SECONDS="$2"
+            shift 2
+            ;;
+        --host-wait)
+            if [[ $# -lt 2 || "$2" == --* ]]; then
+                echo "Missing value for --host-wait"
+                usage
+                exit 1
+            fi
+            HOST_WAIT_SECONDS="$2"
             shift 2
             ;;
         --help|-h)
@@ -65,10 +76,18 @@ if [[ -z "$MEDIA_SHARE_URL" ]]; then
 fi
 
 echo "Attempting to mount configured media share for $MEDIA_DIR..."
-if mount_media_share "$PROJECT_DIR" "$WAIT_SECONDS"; then
+REASON="$(media_mount_reason "$PROJECT_DIR")"
+if [[ "$REASON" == "unresponsive" ]]; then
+    echo "$MEDIA_DIR is mounted but not responding."
+    echo "Force-unmount it first: diskutil unmount force \"$MEDIA_DIR\""
+    exit 1
+fi
+
+if mount_media_share "$PROJECT_DIR" "$WAIT_SECONDS" "$HOST_WAIT_SECONDS"; then
     echo "Media mount ready: $MEDIA_DIR"
     exit 0
 fi
 
 echo "Media mount is still unavailable: $MEDIA_DIR"
+echo "Reason: $MEDIA_MOUNT_ERROR"
 exit 1

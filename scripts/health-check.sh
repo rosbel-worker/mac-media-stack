@@ -94,6 +94,7 @@ container_http_ok() {
 mount_reason_text() {
     case "$MEDIA_MOUNT_REASON" in
         missing_mount) echo "Media mount unavailable: $MEDIA_DIR" ;;
+        unresponsive) echo "Media mount not responding: $MEDIA_DIR" ;;
         missing_subdirs) echo "Media mount missing required directories under $MEDIA_DIR" ;;
         local_path_missing) echo "Local media path missing: $MEDIA_DIR" ;;
         *) echo "Media path unavailable: $MEDIA_DIR" ;;

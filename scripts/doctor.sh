@@ -93,6 +93,7 @@ fail() { echo -e "  ${RED}FAIL${NC} $1"; FAIL=$((FAIL + 1)); }
 media_reason_text() {
     case "$(media_mount_reason "$SCRIPT_DIR")" in
         missing_mount) echo "Media mount is not present: $MEDIA_DIR" ;;
+        unresponsive) echo "Media mount is not responding (server down or stale mount): $MEDIA_DIR" ;;
         missing_subdirs) echo "Media mount is missing required directories under $MEDIA_DIR" ;;
         local_path_missing) echo "Local media path is missing: $MEDIA_DIR" ;;
         *) echo "Media path is unavailable: $MEDIA_DIR" ;;
