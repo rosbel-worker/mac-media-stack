@@ -12,38 +12,44 @@ export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:${PA
 MEDIA_DIR="$(resolve_media_dir "$PROJECT_DIR")"
 MEDIA_MOUNT_REASON="$(media_mount_reason "$PROJECT_DIR")"
 MEDIA_READY=false
-if media_mount_ready "$PROJECT_DIR"; then
+if [[ -z "$MEDIA_MOUNT_REASON" ]]; then
     MEDIA_READY=true
 fi
 
-LOCAL_FALLBACK_LOG_DIR="$HOME/Library/Logs/media-stack"
+LOCAL_LOG_DIR="$HOME/Library/Logs/media-stack"
 ALERT_STATE_DIR="$HOME/Library/Application Support/media-stack/alerts"
 ALERT_STATE_FILE="$ALERT_STATE_DIR/incident-state"
 ALERT_THRESHOLD_SECONDS=900
 MOUNT_RETRY_STATE_DIR="$HOME/Library/Application Support/media-stack/mount-recovery"
 MOUNT_RETRY_STATE_FILE="$MOUNT_RETRY_STATE_DIR/last-attempt"
-MOUNT_RETRY_INTERVAL_SECONDS="${MOUNT_RETRY_INTERVAL_SECONDS:-3600}"
-if [[ ! "$MOUNT_RETRY_INTERVAL_SECONDS" =~ ^[0-9]+$ ]] || (( MOUNT_RETRY_INTERVAL_SECONDS < 60 )); then
-    MOUNT_RETRY_INTERVAL_SECONDS=3600
-fi
+
+positive_int_or_default() {
+    local value="$1" default_value="$2" minimum="$3"
+    if [[ ! "$value" =~ ^[0-9]+$ ]] || (( value < minimum )); then
+        value="$default_value"
+    fi
+    printf '%s\n' "$value"
+}
+
+# Mount attempts that reach the server but fail (bad credentials, Keychain
+# prompt, etc.) back off from MOUNT_RETRY_MIN_SECONDS, doubling up to
+# MOUNT_RETRY_INTERVAL_SECONDS, so failures cannot pile up macOS dialogs.
+# Attempts skipped because the server is unreachable do not count.
+MOUNT_RETRY_MIN_SECONDS="$(positive_int_or_default "${MOUNT_RETRY_MIN_SECONDS:-300}" 300 60)"
+MOUNT_RETRY_INTERVAL_SECONDS="$(positive_int_or_default "${MOUNT_RETRY_INTERVAL_SECONDS:-3600}" 3600 60)"
+# How long one run waits for the NAS to come back (e.g. during a router reboot)
+# before giving up until the next run.
+MEDIA_HOST_WAIT_SECONDS="$(positive_int_or_default "${MEDIA_HOST_WAIT_SECONDS:-240}" 240 0)"
 
 read -r -a MOUNT_DEPENDENT_SERVICES <<< "$(mount_dependent_services "$PROJECT_DIR")"
 read -r -a MOUNT_INDEPENDENT_SERVICES <<< "$(mount_independent_services "$PROJECT_DIR")"
 
-if [[ "$MEDIA_READY" == true ]]; then
-    LOG_DIR="$MEDIA_DIR/logs"
-else
-    LOG_DIR="$LOCAL_FALLBACK_LOG_DIR"
-fi
-
+# Always log locally: writing the log onto the share would hang if the share
+# hangs, and launchd jobs are usually denied access to network volumes anyway.
+LOG_DIR="$LOCAL_LOG_DIR"
 mkdir -p "$LOG_DIR" 2>/dev/null || true
 LOG="$LOG_DIR/auto-heal.log"
-if ! { : >> "$LOG"; } 2>/dev/null; then
-    LOG_DIR="$LOCAL_FALLBACK_LOG_DIR"
-    mkdir -p "$LOG_DIR"
-    LOG="$LOG_DIR/auto-heal.log"
-    : >> "$LOG" 2>/dev/null || LOG="/tmp/media-stack-auto-heal.log"
-fi
+: >> "$LOG" 2>/dev/null || LOG="/tmp/media-stack-auto-heal.log"
 
 COMPOSE_CMD=(docker compose -f "$PROJECT_DIR/docker-compose.yml" --project-directory "$PROJECT_DIR")
 PAUSED_SERVICES=()
@@ -59,30 +65,116 @@ log() { echo "$(timestamp) $1" >> "$LOG"; }
 refresh_media_state() {
     MEDIA_MOUNT_REASON="$(media_mount_reason "$PROJECT_DIR")"
     MEDIA_READY=false
-    if media_mount_ready "$PROJECT_DIR"; then
+    if [[ -z "$MEDIA_MOUNT_REASON" ]]; then
         MEDIA_READY=true
     fi
 }
 
-mount_retry_due() {
-    local now last_attempt=0
-
-    now="$(date +%s)"
+# State file holds "<last failed attempt epoch> <consecutive failures>".
+read_mount_retry_state() {
+    MOUNT_LAST_FAILURE=0
+    MOUNT_FAILURES=0
     if [[ -f "$MOUNT_RETRY_STATE_FILE" ]]; then
-        read -r last_attempt < "$MOUNT_RETRY_STATE_FILE" || last_attempt=0
+        read -r MOUNT_LAST_FAILURE MOUNT_FAILURES < "$MOUNT_RETRY_STATE_FILE" || true
     fi
-
-    [[ "$last_attempt" =~ ^[0-9]+$ ]] || last_attempt=0
-    (( now - last_attempt >= MOUNT_RETRY_INTERVAL_SECONDS ))
+    [[ "$MOUNT_LAST_FAILURE" =~ ^[0-9]+$ ]] || MOUNT_LAST_FAILURE=0
+    [[ "${MOUNT_FAILURES:-}" =~ ^[0-9]+$ ]] || MOUNT_FAILURES=0
 }
 
-record_mount_attempt() {
+mount_retry_delay() {
+    local delay="$MOUNT_RETRY_MIN_SECONDS" i
+    for (( i = 1; i < MOUNT_FAILURES; i++ )); do
+        delay=$((delay * 2))
+        if (( delay >= MOUNT_RETRY_INTERVAL_SECONDS )); then
+            break
+        fi
+    done
+    if (( delay > MOUNT_RETRY_INTERVAL_SECONDS )); then
+        delay="$MOUNT_RETRY_INTERVAL_SECONDS"
+    fi
+    printf '%s\n' "$delay"
+}
+
+# Sets MOUNT_RETRY_WAIT to the seconds left before the next attempt is allowed.
+mount_retry_due() {
+    local now delay
+
+    read_mount_retry_state
+    MOUNT_RETRY_WAIT=0
+    (( MOUNT_FAILURES > 0 )) || return 0
+
+    now="$(date +%s)"
+    delay="$(mount_retry_delay)"
+    MOUNT_RETRY_WAIT=$((MOUNT_LAST_FAILURE + delay - now))
+    (( MOUNT_RETRY_WAIT <= 0 ))
+}
+
+record_mount_failure() {
+    read_mount_retry_state
     mkdir -p "$MOUNT_RETRY_STATE_DIR"
-    date +%s > "$MOUNT_RETRY_STATE_FILE"
+    echo "$(date +%s) $((MOUNT_FAILURES + 1))" > "$MOUNT_RETRY_STATE_FILE"
+    MOUNT_FAILURES=$((MOUNT_FAILURES + 1))
 }
 
 clear_mount_retry_state() {
     rm -f "$MOUNT_RETRY_STATE_FILE"
+}
+
+# The mount is listed but not answering, usually because the server or network
+# dropped out. macOS's SMB client reconnects by itself once the server is back,
+# so wait for that instead of unmounting: background jobs are not allowed to
+# unmount network volumes reliably (umount is refused and diskutil can hang).
+recover_unresponsive_mount() {
+    log "WARN: Media mount at $MEDIA_DIR is not responding"
+
+    if ! wait_for_media_share_host "$PROJECT_DIR" "$MEDIA_HOST_WAIT_SECONDS"; then
+        log "WARN: Server still unreachable after ${MEDIA_HOST_WAIT_SECONDS}s: $MEDIA_SHARE_HOST_ERROR"
+        return 1
+    fi
+
+    sleep 20
+    refresh_media_state
+    if [[ "$MEDIA_MOUNT_REASON" != "unresponsive" ]]; then
+        log "OK: Media mount responded again after the server came back (reason=${MEDIA_MOUNT_REASON:-ready})"
+        return 0
+    fi
+
+    log "ERROR: Server is reachable but $MEDIA_DIR is still hung; eject it in Finder (or restart the Mac) so it can be remounted"
+    return 1
+}
+
+recover_missing_mount() {
+    local rc
+
+    if [[ -z "$(resolve_media_share_url "$PROJECT_DIR")" ]]; then
+        log "INFO: MEDIA_SHARE_URL is not configured; skipping auto-mount attempt for $MEDIA_DIR"
+        return 1
+    fi
+
+    if ! mount_retry_due; then
+        log "INFO: Last $MOUNT_FAILURES mount attempt(s) failed; next attempt in ${MOUNT_RETRY_WAIT}s"
+        return 1
+    fi
+
+    log "INFO: Mounting $(resolve_media_share_url "$PROJECT_DIR") at $MEDIA_DIR (waiting up to ${MEDIA_HOST_WAIT_SECONDS}s for the server)"
+    rc=0
+    mount_media_share "$PROJECT_DIR" 45 "$MEDIA_HOST_WAIT_SECONDS" || rc=$?
+    refresh_media_state
+
+    case "$rc" in
+        0)
+            clear_mount_retry_state
+            log "OK: Media mount became ready at $MEDIA_DIR"
+            ;;
+        2)
+            log "WARN: Mount not attempted: $MEDIA_MOUNT_ERROR"
+            ;;
+        *)
+            record_mount_failure
+            log "WARN: Mount attempt $MOUNT_FAILURES failed: $MEDIA_MOUNT_ERROR; next attempt in $(mount_retry_delay)s"
+            ;;
+    esac
+    [[ "$rc" -eq 0 ]]
 }
 
 container_exists() {
@@ -290,7 +382,7 @@ check_service_mounts() {
 
     missing=""
     for path in $expected; do
-        if ! docker exec "$service" sh -lc "[ -d \"$path\" ]" >/dev/null 2>&1; then
+        if ! run_with_timeout 15 /dev/null docker exec "$service" sh -c "[ -d \"$path\" ]"; then
             missing="$missing $path"
         fi
     done
@@ -416,6 +508,7 @@ incident_summary_text() {
     local cause="$1"
     case "$cause" in
         media_mount_missing_mount) echo "media mount is missing" ;;
+        media_mount_unresponsive) echo "media mount is not responding" ;;
         media_mount_missing_subdirs) echo "media mount is missing required subdirectories" ;;
         media_mount_local_path_missing) echo "local media path is missing" ;;
         services_down) echo "services are still down after recovery attempts" ;;
@@ -469,31 +562,18 @@ handle_alert_state() {
     fi
 }
 
-if [[ -f "$LOG" ]] && [[ $(wc -l < "$LOG") -gt 800 ]]; then
-    tail -800 "$LOG" > "$LOG.tmp" && mv "$LOG.tmp" "$LOG"
+if [[ -f "$LOG" ]] && [[ $(wc -l < "$LOG") -gt 5000 ]]; then
+    tail -5000 "$LOG" > "$LOG.tmp" && mv "$LOG.tmp" "$LOG"
 fi
 
 log "--- Health check started ---"
 
-if [[ "$MEDIA_READY" != true && "$MEDIA_MOUNT_REASON" == "missing_mount" ]]; then
-    if [[ -n "$(resolve_media_share_url "$PROJECT_DIR")" ]]; then
-        if mount_retry_due; then
-            record_mount_attempt
-            log "INFO: Attempting to mount configured media share for $MEDIA_DIR"
-            if mount_media_share "$PROJECT_DIR" 45; then
-                refresh_media_state
-                clear_mount_retry_state
-                log "OK: Media mount became ready at $MEDIA_DIR"
-            else
-                refresh_media_state
-                log "WARN: Media share mount attempt did not make $MEDIA_DIR ready; next automatic attempt in ${MOUNT_RETRY_INTERVAL_SECONDS}s"
-            fi
-        else
-            log "INFO: Media share mount retry is cooling down; skipping login prompt"
-        fi
-    else
-        log "INFO: MEDIA_SHARE_URL is not configured; skipping auto-mount attempt for $MEDIA_DIR"
-    fi
+if [[ "$MEDIA_MOUNT_REASON" == "unresponsive" ]]; then
+    recover_unresponsive_mount || true
+fi
+
+if [[ "$MEDIA_MOUNT_REASON" == "missing_mount" ]]; then
+    recover_missing_mount || true
 elif [[ "$MEDIA_READY" == true ]]; then
     clear_mount_retry_state
 fi

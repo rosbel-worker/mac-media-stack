@@ -50,7 +50,6 @@ if media_dir_requires_mount "$PROJECT_DIR"; then
     <key>WatchPaths</key>
     <array>
         <string>/Volumes</string>
-        <string>$MEDIA_DIR</string>
     </array>
 EOF
 )
@@ -92,7 +91,7 @@ launchctl unload "$PLIST_PATH" 2>/dev/null || true
 launchctl load "$PLIST_PATH"
 
 echo -e "${GREEN}Auto-heal installed.${NC} Runs every 5 minutes + on login."
-echo "Auto-heal logs: $MEDIA_DIR/logs/auto-heal.log (when media mount is ready)"
-echo "Fallback logs + launchd logs: $HOME/Library/Logs/media-stack/"
+echo "Auto-heal log: $HOME/Library/Logs/media-stack/auto-heal.log"
+echo "Launchd logs: $HOME/Library/Logs/media-stack/launchd/"
 echo ""
 echo "To uninstall: launchctl unload $PLIST_PATH && rm $PLIST_PATH"

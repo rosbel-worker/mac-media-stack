@@ -353,8 +353,7 @@ This installs a background job that checks your stack every 5 minutes. It also w
 bash scripts/install-auto-heal.sh
 ```
 
-When your media mount is available, logs go to `<MEDIA_DIR>/logs/auto-heal.log` (default `~/Media/logs/auto-heal.log`).
-If the media mount is unavailable, fallback logs are written to `~/Library/Logs/media-stack/auto-heal.log`.
+Auto-heal logs go to `~/Library/Logs/media-stack/auto-heal.log`. They stay on the local disk so logging keeps working while the media share is down.
 Launchd stdout/stderr logs live under `~/Library/Logs/media-stack/launchd/`.
 
 Mount-dependent services are:

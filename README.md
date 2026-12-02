@@ -185,7 +185,7 @@ bash scripts/configure.sh     # auto-configure all services + Radarr/Sonarr/Prow
 
 `scripts/configure.sh` also ensures Arr download category folders exist (`/downloads/complete/radarr` and `/downloads/complete/tv-sonarr`) and applies Prowlarr indexer payloads with valid priorities for current API validation.
 
-If the media mount is missing after a reboot, mount-dependent services (`qbittorrent`, `sonarr`, `radarr`, `bazarr`, and `jellyfin` when enabled) stay paused instead of repeatedly failing against `/Volumes/...`. `gluetun`, `prowlarr`, `seerr`, and `flaresolverr` can still recover independently. Automatic SMB login attempts are throttled to once per hour while the server is unavailable, preventing a backlog of macOS password dialogs. Set `MOUNT_RETRY_INTERVAL_SECONDS` in the launchd environment if you need a different interval. Once the mount returns, the auto-healer resumes the paused services automatically.
+If the media mount is missing after a reboot, mount-dependent services (`qbittorrent`, `sonarr`, `radarr`, `bazarr`, and `jellyfin` when enabled) stay paused instead of repeatedly failing against `/Volumes/...`. `gluetun`, `prowlarr`, `seerr`, and `flaresolverr` can still recover independently. When `MEDIA_SHARE_URL` is set, the auto-healer remounts the share itself with `mount volume` and the password saved in your login Keychain (connect once from Finder with "Remember this password"). It first checks that the server answers on the SMB port, waiting up to `MEDIA_HOST_WAIT_SECONDS` (default 240) for it to come back after something like a router reboot. Mount attempts are skipped while the server is unreachable. Attempts that reach the server but fail back off from `MOUNT_RETRY_MIN_SECONDS` (default 300) up to `MOUNT_RETRY_INTERVAL_SECONDS` (default 3600), so repeated failures cannot pile up macOS password dialogs. If the share is still listed but stops responding, the healer waits for the server and lets the macOS SMB client reconnect; if it stays hung, it raises an alert instead of unmounting, because background jobs cannot unmount network volumes reliably. If an empty `/Volumes/<share>` folder was left behind, it mounts onto that folder rather than letting macOS pick `/Volumes/<share>-1`. Set any of these variables in the launchd environment to change them. Once the mount returns, the auto-healer resumes the paused services automatically. To make recovery after router reboots reliable, give the NAS a DHCP reservation on your router so its address never changes.
 
 Manual recovery after the mount returns:
 
@@ -224,7 +224,7 @@ When changing web UI exposure, prefer editing `.env` bind variables (for example
 
 Local path/runbook reference is generated at `~/home-media-stack/README.md` each time `scripts/setup.sh` runs.
 
-Auto-heal logs go to `<MEDIA_DIR>/logs/auto-heal.log` when the mount is ready, or `~/Library/Logs/media-stack/auto-heal.log` when it is not. Launchd stdout/stderr logs live under `~/Library/Logs/media-stack/launchd/`. If mount-dependent services stay down for 15 minutes, auto-heal sends a local macOS notification and sends a recovery notification once the stack is healthy again.
+Auto-heal logs go to `~/Library/Logs/media-stack/auto-heal.log`. Launchd stdout/stderr logs live under `~/Library/Logs/media-stack/launchd/`. If mount-dependent services stay down for 15 minutes, auto-heal sends a local macOS notification and sends a recovery notification once the stack is healthy again.
 
 ## What It Looks Like
 
